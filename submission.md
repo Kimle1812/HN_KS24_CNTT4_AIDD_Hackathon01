@@ -13,9 +13,12 @@
 
 Ghi đường dẫn các tệp quy ước dự án, đặc tả và kế hoạch trong repository (giảng viên chấm trực tiếp trên các tệp này). Ghi rõ tệp và mục chứa quyết định của bạn về trường hợp buổi học bị rút ngắn do gia sư (mục 4.3):
 
-```text
-(Ghi tại đây)
-```
+- Quy ước dự án dành cho coding agent · [AGENTS.md](AGENTS.md)
+- Quy tắc workspace Antigravity · [.agent/rules/project-rules.md](.agent/rules/project-rules.md)
+- Đặc tả nghiệp vụ · [docs/SPECIFICATION.md](docs/SPECIFICATION.md)
+- Kế hoạch triển khai · [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md)
+- Ma trận kiểm thử · [docs/TEST_CASES.md](docs/TEST_CASES.md)
+- Quyết định về buổi học bị rút ngắn do gia sư · [Mục 14.1 của docs/SPECIFICATION.md](docs/SPECIFICATION.md#141-buổi-học-bị-rút-ngắn-do-gia-sư--đã-chốt)
 
 ---
 
