@@ -1,10 +1,10 @@
 # PHIẾU NỘP BÀI – HACKATHON 01
 
-- **Mã đề:** 08
-- **Họ và tên:**
-- **Lớp:**
-- **Link repository GitHub:**
-- **Hệ điều hành:** (Windows / macOS)
+- **Mã đề:08** 
+- **Họ và tên:Nguyễn Thị Kim Lệ**
+- **Lớp:CNTT04**
+- **Link repository GitHub:https://github.com/Kimle1812/HN_KS24_CNTT4_AIDD_Hackathon01**
+- **Hệ điều hành:Windows**
 - **Phiên bản Java, Node.js:**
 
 ---
