@@ -30,6 +30,18 @@ export async function confirmSession(id) {
   return parseResponse(await fetch(`/api/sessions/${id}/confirm`, { method: "PATCH" }));
 }
 
+export async function fetchExtensionHistory(id, signal) {
+  return parseResponse(await fetch(`/api/sessions/${id}/extensions`, { signal }));
+}
+
+export async function extendSession(id, extraHours) {
+  return parseResponse(await fetch(`/api/sessions/${id}/extensions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ extraHours }),
+  }));
+}
+
 export async function createSession(payload) {
   return parseResponse(
     await fetch("/api/sessions", {

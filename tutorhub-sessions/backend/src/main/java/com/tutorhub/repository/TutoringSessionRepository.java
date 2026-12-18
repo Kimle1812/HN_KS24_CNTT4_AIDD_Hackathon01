@@ -2,9 +2,12 @@ package com.tutorhub.repository;
 
 import com.tutorhub.model.SessionStatus;
 import com.tutorhub.model.TutoringSession;
+import jakarta.persistence.LockModeType;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Optional;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
@@ -13,6 +16,13 @@ public interface TutoringSessionRepository extends JpaRepository<TutoringSession
   List<TutoringSession> findAllByOrderBySessionDateDescStartTimeAscIdAsc();
 
   List<TutoringSession> findByStudentIdOrderBySessionDateDescStartTimeAscIdAsc(Long studentId);
+
+  @Query("select s.student.id from TutoringSession s where s.id = :id")
+  Optional<Long> findStudentIdBySessionId(@Param("id") Long id);
+
+  @Lock(LockModeType.PESSIMISTIC_WRITE)
+  @Query("select s from TutoringSession s where s.id = :id")
+  Optional<TutoringSession> findByIdForUpdate(@Param("id") Long id);
 
   @Modifying
   @Query("""

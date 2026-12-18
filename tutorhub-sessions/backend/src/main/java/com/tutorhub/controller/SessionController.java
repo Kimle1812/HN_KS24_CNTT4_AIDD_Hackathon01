@@ -1,6 +1,10 @@
 package com.tutorhub.controller;
 
 import com.tutorhub.dto.CreateSessionRequest;
+import com.tutorhub.dto.ExtendSessionRequest;
+import com.tutorhub.dto.ExtendSessionResponse;
+import com.tutorhub.exception.ApiException;
+import com.tutorhub.model.SessionExtension;
 import com.tutorhub.model.TutoringSession;
 import com.tutorhub.service.SessionService;
 import java.util.List;
@@ -34,5 +38,19 @@ public class SessionController {
   @PatchMapping("/{id}/confirm")
   public Map<String, TutoringSession> confirmSession(@PathVariable Long id) {
     return Map.of("session", sessionService.confirmSession(id));
+  }
+
+  @GetMapping("/{id}/extensions")
+  public Map<String, List<SessionExtension>> extensionHistory(@PathVariable Long id) {
+    return Map.of("history", sessionService.getExtensionHistory(id));
+  }
+
+  @PostMapping("/{id}/extensions")
+  public ExtendSessionResponse extendSession(@PathVariable Long id, @RequestBody ExtendSessionRequest request) {
+    var extraHours = request.extraHours();
+    if (extraHours == null || !extraHours.isIntegralNumber() || !extraHours.canConvertToInt()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "extraHours must be 1 or 2");
+    }
+    return sessionService.extendSession(id, extraHours.intValue());
   }
 }

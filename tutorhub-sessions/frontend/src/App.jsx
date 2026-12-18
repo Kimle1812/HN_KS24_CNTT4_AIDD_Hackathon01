@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmSession, createSession, fetchHealth, fetchSessions, fetchStudents, fetchTutors } from "./api/sessionsApi";
+import SessionExtensionDialog, { canExtendSession } from "./SessionExtensionDialog";
 
 const INITIAL_FORM = {
   tutorId: "1",
@@ -30,6 +31,7 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [confirmingIds, setConfirmingIds] = useState([]);
   const pendingConfirmations = useRef(new Set());
+  const [extensionDialog, setExtensionDialog] = useState(null);
 
   useEffect(() => {
     fetchHealth()
@@ -97,6 +99,13 @@ export default function App() {
 
   function changeFilter(field, value) {
     setFilters((current) => ({ ...current, [field]: value }));
+  }
+
+  function handleExtended({ session, fee }) {
+    setExtensionDialog(null);
+    setBanner({ type: "ok", text: `Đã thêm giờ cho buổi #${session.id}. Phí lần này: ${money(fee)}.` });
+    setSessionList(LOADING_SESSION_LIST);
+    setListRevision((revision) => revision + 1);
   }
 
   return (
@@ -175,18 +184,35 @@ export default function App() {
                   <td>{session.student?.name}</td>
                   <td>{session.sessionDate}</td>
                   <td>{session.startTime} – {session.endTime} ({session.hours} giờ)</td>
-                  <td>{money(session.status === "COMPLETED" ? session.paidAmount : session.price + session.extensionFee)}</td>
+                  <td>
+                    {money(session.status === "COMPLETED" ? session.paidAmount : session.price + session.extensionFee)}
+                    {session.extensionCount > 0 && (
+                      <small className="extension-summary">
+                        {session.extensionCount} lần thêm · Phí thêm giờ: {money(session.extensionFee)}
+                      </small>
+                    )}
+                  </td>
                   <td>{STATUS_LABELS[session.status] || session.status}</td>
                   <td>
-                    {today && session.status === "PENDING" && session.sessionDate >= today && (
-                      <button
-                        type="button"
-                        disabled={confirmingIds.includes(session.id)}
-                        onClick={() => handleConfirm(session.id)}
-                      >
-                        {confirmingIds.includes(session.id) ? "Đang xác nhận…" : "Xác nhận"}
+                    <div className="action-row">
+                      {today && session.status === "PENDING" && session.sessionDate >= today && (
+                        <button
+                          type="button"
+                          disabled={confirmingIds.includes(session.id)}
+                          onClick={() => handleConfirm(session.id)}
+                        >
+                          {confirmingIds.includes(session.id) ? "Đang xác nhận…" : "Xác nhận"}
+                        </button>
+                      )}
+                      {canExtendSession(session, today) && (
+                        <button type="button" onClick={() => setExtensionDialog({ session, mode: "extend" })}>
+                          Thêm giờ
+                        </button>
+                      )}
+                      <button type="button" className="secondary" onClick={() => setExtensionDialog({ session, mode: "history" })}>
+                        Xem lịch sử
                       </button>
-                    )}
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -194,6 +220,14 @@ export default function App() {
           </table>
         )}
       </div>
+      {extensionDialog && (
+        <SessionExtensionDialog
+          {...extensionDialog}
+          formatMoney={money}
+          onClose={() => setExtensionDialog(null)}
+          onExtended={handleExtended}
+        />
+      )}
     </div>
   );
 }

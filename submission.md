@@ -99,14 +99,112 @@ sessions = 3, IDs = 6, 2, 10
 
 ## 3. Bằng chứng chạy thật – mục 4.2 (Thêm giờ và lịch sử)
 
-Ghi các ca: giờ thêm trước 18:00, giờ thêm vắt qua mốc 18:00, buổi dài hơn 3 giờ sau khi thêm, kết thúc đúng 21:00, kết thúc sau 21:00, vượt hạn mức giờ/tuần, thêm giờ lần 3, số giờ thêm sai, buổi đã qua, xem lịch sử.
+Chạy backend cổng `8080`, Vite cổng `5173` và MySQL kiểm thử tách biệt từ dữ liệu `init.sql` gốc. Ngày cấu hình `TODAY` là `2026-12-23`. Chạy các lệnh API theo thứ tự dưới đây vì ca sau có thể dùng trạng thái đã lưu từ ca trước.
 
-```shell
-(Lệnh hoặc thao tác đã chạy)
+```powershell
+$api = 'http://localhost:8080/api'
+
+function Invoke-ExtensionEvidence($method, $id, $expectedStatus, $body) {
+  $url = "$api/sessions/$id/extensions"
+  if ($method -eq 'POST') {
+    $lines = $body | curl.exe -sS -X POST -H 'Content-Type: application/json' --data-binary '@-' -w '\n%{http_code}' $url
+  } else {
+    $lines = curl.exe -sS -w '\n%{http_code}' $url
+  }
+  if ($LASTEXITCODE -ne 0) { throw "$method $url failed" }
+  $status = [int]$lines[-1]
+  $response = ($lines[0..($lines.Count - 2)] -join "`n") | ConvertFrom-Json
+  "$method /sessions/$id/extensions $body -> $status"
+  if ($response.PSObject.Properties['session']) {
+    [ordered]@{
+      hours = $response.session.hours
+      endTime = $response.session.endTime
+      price = $response.session.price
+      extensionCount = $response.session.extensionCount
+      extensionFee = $response.session.extensionFee
+      fee = $response.fee
+      history = $response.history
+    } | ConvertTo-Json -Compress -Depth 5
+  } else {
+    $response | ConvertTo-Json -Compress -Depth 5
+  }
+  if ($status -ne $expectedStatus) { throw "Expected $expectedStatus, received $status" }
+}
+
+Invoke-ExtensionEvidence GET 7 200
+Invoke-ExtensionEvidence POST 1 409 '{"extraHours":1}'
+Invoke-ExtensionEvidence POST 3 200 '{"extraHours":2}'
+Invoke-ExtensionEvidence POST 8 200 '{"extraHours":2}'
+Invoke-ExtensionEvidence POST 2 200 '{"extraHours":1}'
+Invoke-ExtensionEvidence POST 2 409 '{"extraHours":1}'
+Invoke-ExtensionEvidence POST 3 200 '{"extraHours":1}'
+Invoke-ExtensionEvidence POST 3 409 '{"extraHours":1}'
+Invoke-ExtensionEvidence POST 3 400 '{"extraHours":3}'
+Invoke-ExtensionEvidence POST 3 400 '{"extraHours":"1"}'
+Invoke-ExtensionEvidence POST 19 409 '{"extraHours":1}'
+Invoke-ExtensionEvidence GET 3 200
+Invoke-ExtensionEvidence GET 8 200
+```
+
+Kết quả API quan sát được. Phản hồi thành công được trích gọn các trường thời lượng, giờ kết thúc, tiền và lịch sử.
+
+```text
+GET /sessions/7/extensions  -> 200
+{"history":[]}
+POST /sessions/1/extensions {"extraHours":1} -> 409
+{"error":"Student weekly hour limit exceeded"}
+POST /sessions/3/extensions {"extraHours":2} -> 200
+{"hours":3,"endTime":"12:00","price":250000,"extensionCount":1,"extensionFee":500000,"fee":500000,"history":[{"id":3,"oldEndTime":"10:00","newEndTime":"12:00","extraHours":2,"fee":500000,"extendedDate":"2026-12-23"}]}
+POST /sessions/8/extensions {"extraHours":2} -> 200
+{"hours":4,"endTime":"19:00","price":360000,"extensionCount":1,"extensionFee":450000,"fee":450000,"history":[{"id":4,"oldEndTime":"17:00","newEndTime":"19:00","extraHours":2,"fee":450000,"extendedDate":"2026-12-23"}]}
+POST /sessions/2/extensions {"extraHours":1} -> 200
+{"hours":3,"endTime":"21:00","price":360000,"extensionCount":1,"extensionFee":270000,"fee":270000,"history":[{"id":5,"oldEndTime":"20:00","newEndTime":"21:00","extraHours":1,"fee":270000,"extendedDate":"2026-12-23"}]}
+POST /sessions/2/extensions {"extraHours":1} -> 409
+{"error":"The session must end by 21:00"}
+POST /sessions/3/extensions {"extraHours":1} -> 200
+{"hours":4,"endTime":"13:00","price":250000,"extensionCount":2,"extensionFee":750000,"fee":250000,"history":[{"id":3,"oldEndTime":"10:00","newEndTime":"12:00","extraHours":2,"fee":500000,"extendedDate":"2026-12-23"},{"id":6,"oldEndTime":"12:00","newEndTime":"13:00","extraHours":1,"fee":250000,"extendedDate":"2026-12-23"}]}
+POST /sessions/3/extensions {"extraHours":1} -> 409
+{"error":"Maximum extension limit (2) reached"}
+POST /sessions/3/extensions {"extraHours":3} -> 400
+{"error":"extraHours must be 1 or 2"}
+POST /sessions/3/extensions {"extraHours":"1"} -> 400
+{"error":"extraHours must be 1 or 2"}
+POST /sessions/19/extensions {"extraHours":1} -> 409
+{"error":"The session date has already passed"}
+GET /sessions/3/extensions  -> 200
+{"history":[{"id":3,"oldEndTime":"10:00","newEndTime":"12:00","extraHours":2,"fee":500000,"extendedDate":"2026-12-23"},{"id":6,"oldEndTime":"12:00","newEndTime":"13:00","extraHours":1,"fee":250000,"extendedDate":"2026-12-23"}]}
+GET /sessions/8/extensions  -> 200
+{"history":[{"id":4,"oldEndTime":"17:00","newEndTime":"19:00","extraHours":2,"fee":450000,"extendedDate":"2026-12-23"}]}
+```
+
+Trên Chrome, mở **Thêm giờ** ở buổi #4. Giờ kết thúc hiện tại là `16:00`. Chọn 2 giờ để xem giờ dự kiến `18:00`. Bấm **Hủy** và xác nhận trong Network rằng không có POST. Mở lại form, chọn 2 giờ, nhấp **Xác nhận** liên tiếp trong khi request đang xử lý. Bảng cập nhật thành 4 giờ, một lần thêm, phí **320.000 VND**. Mở **Xem lịch sử**, tải lại trang và mở lại để đọc bản ghi đã lưu. Kiểm tra thêm lịch sử rỗng của buổi #7 và lỗi vượt hạn mức của buổi #1.
+
+```text
+POST /api/sessions/4/extensions → 200 (một yêu cầu)
+GET /api/sessions/4/extensions → 200, 200 (trước và sau khi tải lại)
+GET /api/sessions/7/extensions → 200 (không có bản ghi chi tiết)
+POST /api/sessions/1/extensions → 409 (UI hiện Student weekly hour limit exceeded)
+Console: 0 lỗi JavaScript. Có 404 của favicon mặc định và log của phản hồi 409 đã kiểm thử.
+npm run build: thành công.
+```
+
+Đối chiếu MySQL sau các ca API và Chrome.
+
+```sql
+SELECT session_id, TIME_FORMAT(old_end_time, '%H:%i') AS old_end,
+       TIME_FORMAT(new_end_time, '%H:%i') AS new_end,
+       extra_hours, fee, extended_date
+FROM session_extensions
+ORDER BY id;
 ```
 
 ```text
-(Kết quả)
+session_id	old_end	new_end	extra_hours	fee	extended_date
+3	10:00	12:00	2	500000	2026-12-23
+8	17:00	19:00	2	450000	2026-12-23
+2	20:00	21:00	1	270000	2026-12-23
+3	12:00	13:00	1	250000	2026-12-23
+4	16:00	18:00	2	320000	2026-12-23
 ```
 
 ---

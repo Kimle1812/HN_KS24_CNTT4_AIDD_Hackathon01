@@ -48,7 +48,7 @@ Backend chạy trên Java 17, Spring Boot 3 và Gradle ở cổng `8080`. Fronte
 
 - Áp dụng cho `PENDING` hoặc `CONFIRMED` với `sessionDate >= TODAY`. Sau khi thêm, trạng thái giữ nguyên.
 - Mỗi lần thêm 1 hoặc 2 giờ. Lần thứ hai được chấp nhận nếu vẫn đạt các điều kiện. Lần thứ ba trả `409`. Giới hạn 3 giờ của đặt mới chỉ áp dụng cho thời lượng ban đầu.
-- Giờ thêm đầu tiên bắt đầu từ giờ kết thúc hiện tại. Tính từng giờ theo thời điểm bắt đầu. Trước `18:00` tính 100% đơn giá giờ, từ đúng `18:00` tính 150%. Ví dụ, mở rộng từ `17:00` đến `19:00` có một giờ ở mỗi mức.
+- Giờ thêm đầu tiên bắt đầu từ giờ kết thúc hiện tại. Tính từng giờ theo thời điểm bắt đầu. Trước `18:00` tính 100% đơn giá giờ, từ đúng `18:00` tính 150%. Làm tròn xuống đến VND cho **từng giờ** trước khi cộng. Ví dụ, với đơn giá 200.001 VND, mở rộng từ `17:00` đến `19:00` có phí `200001 + 300001 = 500002` VND.
 - Giờ kết thúc mới phải không muộn hơn `21:00`. Kiểm tra bằng tổng thời lượng trên ngày học để tránh phép cộng giờ vòng qua nửa đêm.
 - Tính tổng giờ tuần dự kiến bằng giờ của các buổi hợp lệ khác cộng `hours + extraHours` của buổi đang sửa. Tổng bằng hạn mức được chấp nhận, tổng vượt hạn mức trả `409`.
 - Cập nhật `hours`, tăng `extensionCount` một đơn vị, cộng phí lần này vào `extensionFee` và giữ `price` của phần đặt ban đầu. Lưu một bản ghi lịch sử cùng transaction. Ghi thất bại ở một bước phải rollback toàn bộ. Các yêu cầu đồng thời phải tuân thủ cùng giới hạn và số lần.
@@ -110,10 +110,12 @@ Khi thao tác thất bại, trạng thái buổi, tổng phí, lịch sử và s
 |---|---|
 | `tutors`, `students` | Giữ định danh MySQL, tên, môn, đơn giá giờ, hạn mức tuần và số dư điểm theo schema hiện có. |
 | `sessions` | Giữ khóa ngoại gia sư, học viên và các trường ngày, giờ bắt đầu, `hours`, `price`, trạng thái, tổng số lần thêm, tổng phí thêm, điểm dùng, tiền đã trả, điểm thưởng và ngày hoàn thành. Giờ kết thúc suy ra từ giờ bắt đầu cộng `hours`. |
-| Lịch sử thêm giờ | Lưu từng lần với FK đến buổi, giờ kết thúc cũ/mới, số giờ thêm, phí và ngày ghi nhận. Dữ liệu phải đủ để xác định tiền các giờ thêm đã học theo thứ tự thời gian. |
+| Lịch sử thêm giờ | Bảng `session_extensions` lưu `id`, khóa ngoại `session_id`, `old_end_time`, `new_end_time`, `extra_hours`, `fee` và `extended_date` bằng `TODAY`. Lịch sử được sắp theo ID tăng dần. |
 | Quyết toán | Bổ sung `actual_hours` và `adjusted_total`. Giữ tương thích dữ liệu cũ có giá trị thiếu ở cột mới. Lưu tiền VND và điểm bằng số nguyên. Dùng transaction cho cập nhật buổi cùng lịch sử hoặc cùng số dư học viên. |
 
 Thiết kế schema và luồng khởi tạo phải chạy với [init.sql gốc](../tutorhub-sessions/database/init.sql) và bộ dữ liệu khác cùng cấu trúc. Không chỉnh seed để đạt nghiệm thu. Dữ liệu gốc có buổi đã có `extensionCount` và `extensionFee` nhưng thiếu bản ghi từng lần thêm, và buổi hoàn thành chưa có hai cột quyết toán mới. Giữ các tổng đã lưu, dùng `paidAmount` hiện có để đọc số tiền đã thu và chỉ hiển thị lịch sử thực sự có. Mục 14.2 ghi phần cần đối chiếu khi quyết toán rút ngắn một buổi cũ thiếu chi tiết phí.
+
+Hibernate tạo bảng lịch sử khi khởi động với cấu hình `ddl-auto=update`. Nếu đã có bảng từ Task 3.1, bước nâng cấp đổi tên `created_date` thành `extended_date` và giữ lại giá trị cũ trong cột `hourly_rate`. Các lần ghi mới chỉ cần các cột trong schema hiện tại.
 
 ## 9. API Specification
 
@@ -128,7 +130,8 @@ Các API dùng JSON. Giữ đường dẫn và cấu trúc phản hồi thành c
 | `POST /api/sessions` | `{tutorId, studentId, sessionDate, startTime, hours}` | `201`, `{session}` chứa buổi mới `PENDING`. |
 | `GET /api/sessions/{id}` | ID buổi | `200`, `{session, history}`. Lịch sử xếp từ lần cũ đến lần mới và có thể rỗng. |
 | `POST /api/sessions/{id}/confirm` | ID buổi | `200`, `{session}` với trạng thái `CONFIRMED`. |
-| `POST /api/sessions/{id}/extend` | ID buổi, `{extraHours}` | `200`, `{session, fee, history}`, trong đó `fee` là phí tăng thêm của lần này. |
+| `GET /api/sessions/{id}/extensions` | ID buổi | `200`, `{history}` chứa các lần thêm giờ đã lưu theo ID tăng dần hoặc mảng rỗng khi chưa có bản ghi. ID buổi không tồn tại trả `404`. |
+| `POST /api/sessions/{id}/extensions` | ID buổi, `{extraHours}` | `200`, `{session, fee, history}`, trong đó `fee` là phí phát sinh của lần này và `history` là toàn bộ lịch sử đã lưu của buổi. |
 | `POST /api/sessions/{id}/complete` | ID buổi, `{pointsUsed, actualHours?}` | `200`, `{session}` chứa kết quả quyết toán và số dư điểm học viên đã cập nhật. |
 | `GET /api/reports/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD` | Hai tham số ngày bắt buộc | `200`, `{from, to, totalSessions, pendingSessions, confirmedSessions, completedSessions, cancelledSessions, cancellationRate, totalPaidAmount}`. `cancellationRate` tính theo phần trăm nguyên và `totalPaidAmount` tính theo VND. |
 
@@ -203,6 +206,6 @@ Lưu `actualHours` và `adjustedTotal` vào MySQL. Giữ `price`, `extensionFee`
 
 ### 14.2 Chi tiết cần đối chiếu với bản đề đầy đủ
 
-- **Sắp xếp và thêm giờ.** Thứ tự `DESC, ASC, ASC`, thêm 1–2 giờ, tối đa 2 lần, trạng thái `PENDING` hoặc `CONFIRMED` và mức 100%/150% là cách diễn giải tham khảo từ patch, phiếu nộp và các mốc được yêu cầu. Quy tắc kết thúc đúng `21:00` theo các ca biên được yêu cầu. Với đơn giá lẻ tạo ra phần nửa VND ở mức 150%, đề xuất làm tròn nửa lên cho từng giờ rồi cộng.
+- **Sắp xếp.** Thứ tự `DESC, ASC, ASC` được đối chiếu với patch, phiếu nộp bài và ca nghiệm thu. Quy tắc thêm giờ, kể cả làm tròn xuống từng giờ, đã được chốt ở mục 4.3.
 - **Hợp đồng API và báo cáo.** Đường dẫn mới, trường và nhóm chỉ số báo cáo, ngày dùng để đối chiếu khoảng, mẫu số tỷ lệ hủy, cách hiển thị phần trăm và quy ước gửi `pointsUsed = 0` là đề xuất trong tài liệu. Cần đối chiếu bản đề để xác nhận báo cáo có yêu cầu thêm chỉ số, phân nhóm hoặc có thứ tự riêng.
 - **Buổi cũ thiếu chi tiết phí.** Cần chốt cách xác định đơn giá gốc và từng giờ đã cộng phí khi chỉ có giá tổng, nếu buổi cũ bị rút ngắn. Chỉ quyết toán số tiền có thể xác định từ dữ liệu đáng tin cậy. Không tạo lịch sử giả hoặc áp đơn giá hiện tại cho giờ quá khứ khi không có căn cứ.

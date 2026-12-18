@@ -39,6 +39,15 @@ button {
   font-weight: 600;
 }
 button.secondary { background: #475569; margin-right: 4px; }
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+.action-row { display: flex; flex-wrap: wrap; gap: 6px; }
+.action-row button { white-space: nowrap; }
+.action-row button.secondary { margin-right: 0; }
+.extension-summary { display: block; color: #64748b; margin-top: 4px; }
+.extension-dialog { width: min(560px, calc(100% - 64px)); margin: auto; color: inherit; }
+.extension-dialog::backdrop { background: rgb(15 23 42 / 45%); }
+.extension-dialog h3 { margin-top: 0; }
+.extension-dialog > .action-row { margin-top: 12px; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }
