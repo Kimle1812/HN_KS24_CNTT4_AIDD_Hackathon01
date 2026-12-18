@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonFormat;
 import jakarta.persistence.*;
 import java.time.LocalDate;
 import java.time.LocalTime;
+import org.hibernate.annotations.ColumnDefault;
 
 @Entity
 @Table(name = "sessions")
@@ -47,13 +48,20 @@ public class TutoringSession {
   private int pointsUsed = 0;
 
   @Column(name = "paid_amount", nullable = false)
-  private int paidAmount = 0;
+  @ColumnDefault("0")
+  private long paidAmount = 0;
 
   @Column(name = "points_earned", nullable = false)
   private int pointsEarned = 0;
 
   @Column(name = "completed_date")
   private LocalDate completedDate;
+
+  @Column(name = "actual_hours")
+  private Integer actualHours;
+
+  @Column(name = "adjusted_total")
+  private Long adjustedTotal;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -92,12 +100,18 @@ public class TutoringSession {
   public int getPointsUsed() { return pointsUsed; }
   public void setPointsUsed(int pointsUsed) { this.pointsUsed = pointsUsed; }
 
-  public int getPaidAmount() { return paidAmount; }
-  public void setPaidAmount(int paidAmount) { this.paidAmount = paidAmount; }
+  public long getPaidAmount() { return paidAmount; }
+  public void setPaidAmount(long paidAmount) { this.paidAmount = paidAmount; }
 
   public int getPointsEarned() { return pointsEarned; }
   public void setPointsEarned(int pointsEarned) { this.pointsEarned = pointsEarned; }
 
   public LocalDate getCompletedDate() { return completedDate; }
   public void setCompletedDate(LocalDate completedDate) { this.completedDate = completedDate; }
+
+  public Integer getActualHours() { return actualHours; }
+  public void setActualHours(Integer actualHours) { this.actualHours = actualHours; }
+
+  public Long getAdjustedTotal() { return adjustedTotal; }
+  public void setAdjustedTotal(Long adjustedTotal) { this.adjustedTotal = adjustedTotal; }
 }

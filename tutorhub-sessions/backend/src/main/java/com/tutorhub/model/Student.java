@@ -1,6 +1,7 @@
 package com.tutorhub.model;
 
 import jakarta.persistence.*;
+import org.hibernate.annotations.ColumnDefault;
 
 @Entity
 @Table(name = "students")
@@ -16,7 +17,8 @@ public class Student {
   private int weeklyHourLimit;
 
   @Column(nullable = false)
-  private int points;
+  @ColumnDefault("0")
+  private long points;
 
   public Long getId() { return id; }
   public void setId(Long id) { this.id = id; }
@@ -27,6 +29,6 @@ public class Student {
   public int getWeeklyHourLimit() { return weeklyHourLimit; }
   public void setWeeklyHourLimit(int weeklyHourLimit) { this.weeklyHourLimit = weeklyHourLimit; }
 
-  public int getPoints() { return points; }
-  public void setPoints(int points) { this.points = points; }
+  public long getPoints() { return points; }
+  public void setPoints(long points) { this.points = points; }
 }

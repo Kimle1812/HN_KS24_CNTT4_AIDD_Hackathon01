@@ -211,14 +211,135 @@ session_id	old_end	new_end	extra_hours	fee	extended_date
 
 ## 4. Bằng chứng chạy thật – mục 4.3 (Hoàn thành buổi, điểm thưởng và báo cáo)
 
-Ghi các ca: hoàn thành không dùng điểm, dùng điểm, dùng đúng mức tối đa, dùng quá 30%, dùng quá số điểm đang có, số điểm sai, buổi chưa tới ngày, buổi rút ngắn do gia sư (theo quyết định của bạn), báo cáo một khoảng ngày, báo cáo sai tham số.
+Chạy backend ở `http://localhost:8080`, React ở `http://localhost:5173` và MySQL kiểm thử riêng ở cổng `33397`. Dữ liệu ban đầu lấy từ `init.sql` gốc với `TODAY = 2026-12-23`. Hai buổi bổ sung được tạo riêng để thử hoàn thành đúng trần và bỏ qua trường điểm. Chạy lệnh theo thứ tự vì các ca thành công thay đổi số dư và trạng thái.
 
-```shell
-(Lệnh hoặc thao tác đã chạy)
+```powershell
+$api = 'http://localhost:8080/api/sessions'
+$mysql = 'C:\Program Files\MySQL\MySQL Server 8.0\bin\mysql.exe'
+$db = @('--no-defaults', '--host=127.0.0.1', '--port=33397', '--protocol=TCP', '--user=root', '--database=tutorhub_db', '--batch', '--skip-column-names')
+
+function Invoke-CompletionEvidence($method, $route, $expectedStatus, $body) {
+  if ($body) {
+    $lines = $body | curl.exe -sS -X $method -H 'Content-Type: application/json' --data-binary '@-' -w '\n%{http_code}' "$api$route"
+  } else {
+    $lines = curl.exe -sS -X $method -w '\n%{http_code}' "$api$route"
+  }
+  if ($LASTEXITCODE -ne 0) { throw "$method $route failed" }
+  $status = [int]$lines[-1]
+  $response = ($lines[0..($lines.Count - 2)] -join "`n") | ConvertFrom-Json
+  "$method $route $body -> $status"
+  if ($response.PSObject.Properties['session']) {
+    [ordered]@{
+      id = $response.session.id
+      status = $response.session.status
+      price = $response.session.price
+      hours = $response.session.hours
+      actualHours = $response.session.actualHours
+      adjustedTotal = $response.session.adjustedTotal
+      pointsUsed = $response.session.pointsUsed
+      paidAmount = $response.session.paidAmount
+      pointsEarned = $response.session.pointsEarned
+      studentPoints = $response.studentPoints
+    } | ConvertTo-Json -Compress
+  } else {
+    $response | ConvertTo-Json -Compress
+  }
+  if ($status -ne $expectedStatus) { throw "Expected $expectedStatus, received $status" }
+}
+
+Invoke-CompletionEvidence GET '/report?from=2026-12-01&to=2026-12-23' 200
+Invoke-CompletionEvidence GET '/report?from=2026-12-23&to=2026-12-01' 400
+Invoke-CompletionEvidence GET '/report?from=2026-12-01' 400
+
+$exactId = [int](& $mysql @db --execute @'
+INSERT INTO sessions(tutor_id, student_id, session_date, start_time, hours, price, status)
+SELECT tutor_id, student_id, (SELECT session_date FROM sessions WHERE id=1),
+       '08:00:00', 2, 300000, 'CONFIRMED' FROM sessions WHERE id=4;
+SELECT LAST_INSERT_ID();
+'@)
+$zeroId = [int](& $mysql @db --execute @'
+INSERT INTO sessions(tutor_id, student_id, session_date, start_time, hours, price, status)
+SELECT t.tutor_id, s.student_id, (SELECT session_date FROM sessions WHERE id=10),
+       '08:00:00', 1, 250000, 'CONFIRMED'
+FROM sessions t JOIN sessions s ON s.id=3 WHERE t.id=4;
+SELECT LAST_INSERT_ID();
+'@)
+"Buoi test dung dung tran: $exactId. Buoi test bo qua diem: $zeroId."
+
+Invoke-CompletionEvidence PATCH "/$zeroId/complete" 200 '{}'
+Invoke-CompletionEvidence PATCH '/10/complete' 409 '{"pointsUsed":41}'
+Invoke-CompletionEvidence PATCH '/10/complete' 200 '{"pointsUsed":40}'
+Invoke-CompletionEvidence PATCH "/$exactId/complete" 409 '{"pointsUsed":91}'
+Invoke-CompletionEvidence PATCH "/$exactId/complete" 200 '{"pointsUsed":90}'
+Invoke-CompletionEvidence PATCH '/1/complete' 400 '{"pointsUsed":-1}'
+Invoke-CompletionEvidence PATCH '/1/complete' 400 '{"pointsUsed":1.5}'
+Invoke-CompletionEvidence PATCH '/1/complete' 400 '{"pointsUsed":"1"}'
+Invoke-CompletionEvidence PATCH '/6/complete' 409 '{}'
+Invoke-CompletionEvidence GET '/1/completion-preview?actualHours=1' 200
+```
+
+Kết quả API quan sát được. Phản hồi hoàn thành được rút gọn còn các trường dùng để đối chiếu.
+
+```text
+GET /report?from=2026-12-01&to=2026-12-23  -> 200
+{"completedCount":6,"cancelledCount":2,"cancellationRate":25,"revenue":2470000}
+GET /report?from=2026-12-23&to=2026-12-01  -> 400
+{"error":"from must be on or before to"}
+GET /report?from=2026-12-01  -> 400
+{"error":"to must be a valid YYYY-MM-DD date"}
+Buoi test dung dung tran: 101. Buoi test bo qua diem: 102.
+PATCH /102/complete {} -> 200
+{"id":102,"status":"COMPLETED","price":250000,"hours":1,"actualHours":1,"adjustedTotal":250000,"pointsUsed":0,"paidAmount":250000,"pointsEarned":25,"studentPoints":25}
+PATCH /10/complete {"pointsUsed":41} -> 409
+{"error":"Not enough student points"}
+PATCH /10/complete {"pointsUsed":40} -> 200
+{"id":10,"status":"COMPLETED","price":500000,"hours":2,"actualHours":2,"adjustedTotal":500000,"pointsUsed":40,"paidAmount":460000,"pointsEarned":46,"studentPoints":46}
+PATCH /101/complete {"pointsUsed":91} -> 409
+{"error":"pointsUsed exceeds 30% of the adjusted total"}
+PATCH /101/complete {"pointsUsed":90} -> 200
+{"id":101,"status":"COMPLETED","price":300000,"hours":2,"actualHours":2,"adjustedTotal":300000,"pointsUsed":90,"paidAmount":210000,"pointsEarned":21,"studentPoints":231}
+PATCH /1/complete {"pointsUsed":-1} -> 400
+{"error":"pointsUsed must be a non-negative whole number"}
+PATCH /1/complete {"pointsUsed":1.5} -> 400
+{"error":"pointsUsed must be a non-negative whole number"}
+PATCH /1/complete {"pointsUsed":"1"} -> 400
+{"error":"pointsUsed must be a non-negative whole number"}
+PATCH /6/complete {} -> 409
+{"error":"The session date has not arrived"}
+GET /1/completion-preview?actualHours=1  -> 200
+{"actualHours":1,"adjustedTotal":200000,"studentPoints":120,"maxPoints":60,"pointValue":1000,"rewardThreshold":10000}
+```
+
+**Thao tác trên Chrome.** Mở **Hoàn thành** ở buổi #1 rồi đổi số giờ thực học từ 2 xuống 1. Form hiển thị giá ban đầu **400.000 VND**, tiền điều chỉnh **200.000 VND** và tối đa **60 điểm**. Nhập 40 điểm thấy dự kiến giảm **40.000 VND**, thực trả **160.000 VND** và thưởng **16 điểm**. Gửi 61 điểm để kiểm tra lỗi `409`, sau đó đổi về 0 và nhấp **Hoàn thành** liên tiếp. Network ghi nhận một PATCH thành công cho lượt gửi 0 điểm.
+
+Tải lại trang để kiểm tra buổi #1 vẫn đã hoàn thành, có ghi chú rút ngắn và không còn thao tác xác nhận, thêm giờ hoặc hoàn thành. Mở liên kết **Báo cáo buổi học**. Sau bốn lượt hoàn thành ở trên, khoảng `2026-12-01` đến `2026-12-23` hiển thị 10 buổi hoàn thành, 2 buổi hủy, tỷ lệ **17%** và doanh thu **3.590.000 VND**. Kiểm tra tiếp khoảng ngày đảo ngược và khoảng không dữ liệu.
+
+```text
+{"browser":"completion preview and official response","patchStatuses":[409,200],"body":{"session":{"id":1,"status":"COMPLETED","price":400000,"hours":2,"actualHours":1,"adjustedTotal":200000,"pointsUsed":0,"paidAmount":200000,"pointsEarned":20},"studentPoints":140}}
+{"browser":"reload, completed actions removed, report link, result, error and empty state","reportStatuses":[200,400,200],"javascriptErrors":0}
+npm run build: thành công.
+```
+
+Đối chiếu MySQL sau các thao tác.
+
+```powershell
+$sql = @'
+SELECT s.id, s.status, s.hours, s.actual_hours, s.adjusted_total,
+       s.points_used, s.paid_amount, s.points_earned, st.points AS student_points
+FROM sessions s JOIN students st ON st.id = s.student_id
+WHERE s.id IN (1, 10, $exactId, $zeroId)
+ORDER BY s.id;
+'@
+$sql = $sql.Replace('$exactId', [string]$exactId).Replace('$zeroId', [string]$zeroId)
+& $mysql @db --column-names --execute $sql
 ```
 
 ```text
-(Kết quả)
+id	status	hours	actual_hours	adjusted_total	points_used	paid_amount	points_earned	student_points
+1	COMPLETED	2	1	200000	0	200000	20	140
+10	COMPLETED	2	2	500000	40	460000	46	46
+101	COMPLETED	2	2	300000	90	210000	21	231
+102	COMPLETED	1	1	250000	0	250000	25	25
 ```
 
 ---

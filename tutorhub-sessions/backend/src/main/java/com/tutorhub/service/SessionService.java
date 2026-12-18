@@ -1,7 +1,10 @@
 package com.tutorhub.service;
 
+import com.tutorhub.dto.CompleteSessionResponse;
 import com.tutorhub.dto.CreateSessionRequest;
 import com.tutorhub.dto.ExtendSessionResponse;
+import com.tutorhub.dto.SessionCompletionPreview;
+import com.tutorhub.dto.SessionReportResponse;
 import com.tutorhub.exception.ApiException;
 import com.tutorhub.model.SessionExtension;
 import com.tutorhub.model.SessionStatus;
@@ -12,6 +15,9 @@ import com.tutorhub.repository.SessionExtensionRepository;
 import com.tutorhub.repository.StudentRepository;
 import com.tutorhub.repository.TutorRepository;
 import com.tutorhub.repository.TutoringSessionRepository;
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.math.RoundingMode;
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
@@ -31,6 +37,8 @@ public class SessionService {
   public static final LocalTime CLOSING_TIME = LocalTime.of(21, 0);
   public static final int MAX_BOOKED_HOURS = 3;
   private static final int MAX_EXTENSION_COUNT = 2;
+  private static final long POINT_VALUE = 1_000;
+  private static final long REWARD_THRESHOLD = 10_000;
 
   private final TutoringSessionRepository sessionRepository;
   private final TutorRepository tutorRepository;
@@ -72,6 +80,25 @@ public class SessionService {
 
   public List<Student> listStudents() {
     return studentRepository.findAllByOrderByIdAsc();
+  }
+
+  @Transactional(readOnly = true)
+  public SessionReportResponse getReport(String fromValue, String toValue) {
+    LocalDate from = parseStrictDate(fromValue, "from");
+    LocalDate to = parseStrictDate(toValue, "to");
+    if (from.isAfter(to)) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "from must be on or before to");
+    }
+
+    TutoringSessionRepository.ReportTotals totals = sessionRepository.summarizeReport(from, to);
+    long completedCount = totals.getCompletedCount();
+    long cancelledCount = totals.getCancelledCount();
+    long total = completedCount + cancelledCount;
+    int cancellationRate = total == 0 ? 0 : BigDecimal.valueOf(cancelledCount)
+        .movePointRight(2)
+        .divide(BigDecimal.valueOf(total), 0, RoundingMode.HALF_UP)
+        .intValueExact();
+    return new SessionReportResponse(completedCount, cancelledCount, cancellationRate, totals.getRevenue());
   }
 
   public List<TutoringSession> listSessions(String statusFilter, String studentIdFilter) {
@@ -133,6 +160,84 @@ public class SessionService {
     return session;
   }
 
+  @Transactional(isolation = Isolation.READ_COMMITTED)
+  public CompleteSessionResponse completeSession(Long id, BigInteger pointsUsed, Integer reportedHours) {
+    if (id <= 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "id must be a positive whole number");
+    }
+    if (pointsUsed.signum() < 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "pointsUsed must be a non-negative whole number");
+    }
+    TutoringSession session = lockSessionForStudentUpdate(id);
+    LocalDate today = getToday();
+    SessionCompletionPreview preview = calculateCompletionPreview(session, today, reportedHours);
+    if (pointsUsed.compareTo(BigInteger.valueOf(discountPointLimit(preview.adjustedTotal()))) > 0) {
+      throw new ApiException(HttpStatus.CONFLICT, "pointsUsed exceeds 30% of the adjusted total");
+    }
+    int used = pointsUsed.intValueExact();
+    Student student = session.getStudent();
+    if (used > student.getPoints()) {
+      throw new ApiException(HttpStatus.CONFLICT, "Not enough student points");
+    }
+
+    long paidAmount = preview.adjustedTotal() - used * POINT_VALUE;
+    int earned = Math.toIntExact(paidAmount / REWARD_THRESHOLD);
+    long remainingPoints = student.getPoints() - used;
+    if (remainingPoints > Long.MAX_VALUE - earned) {
+      throw new ApiException(HttpStatus.CONFLICT, "Student points exceed the supported balance");
+    }
+    long studentPoints = remainingPoints + earned;
+
+    session.setActualHours(preview.actualHours());
+    session.setAdjustedTotal(preview.adjustedTotal());
+    session.setPointsUsed(used);
+    session.setPaidAmount(paidAmount);
+    session.setPointsEarned(earned);
+    session.setCompletedDate(today);
+    session.setStatus(SessionStatus.COMPLETED);
+    sessionRepository.flush();
+    student.setPoints(studentPoints);
+    return new CompleteSessionResponse(session, studentPoints);
+  }
+
+  @Transactional(readOnly = true)
+  public SessionCompletionPreview getCompletionPreview(Long id, Integer reportedHours) {
+    if (id <= 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "id must be a positive whole number");
+    }
+    TutoringSession session = sessionRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    return calculateCompletionPreview(session, getToday(), reportedHours);
+  }
+
+  private SessionCompletionPreview calculateCompletionPreview(
+      TutoringSession session, LocalDate today, Integer reportedHours) {
+    if (session.getStatus() != SessionStatus.CONFIRMED) {
+      throw new ApiException(HttpStatus.CONFLICT, "Only confirmed sessions can be completed");
+    }
+    if (session.getSessionDate().isAfter(today)) {
+      throw new ApiException(HttpStatus.CONFLICT, "The session date has not arrived");
+    }
+    int actualHours = reportedHours == null ? session.getHours() : reportedHours;
+    if (actualHours < 1 || actualHours > session.getHours()) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "actualHours must be a whole number from 1 to the booked hours");
+    }
+    long adjustedTotal = actualHours == session.getHours()
+        ? (long) session.getPrice() + session.getExtensionFee()
+        : ShortenedSessionPricing.calculate(session, actualHours,
+            extensionRepository.findBySessionIdOrderByIdAsc(session.getId()));
+    if (adjustedTotal < 0) {
+      throw new ApiException(HttpStatus.CONFLICT, "The session has an invalid total amount");
+    }
+    long studentPoints = session.getStudent().getPoints();
+    return new SessionCompletionPreview(actualHours, adjustedTotal, studentPoints,
+        Math.min(studentPoints, discountPointLimit(adjustedTotal)), POINT_VALUE, REWARD_THRESHOLD);
+  }
+
+  private long discountPointLimit(long total) {
+    return total * 30 / (100 * POINT_VALUE);
+  }
+
   @Transactional(readOnly = true)
   public List<SessionExtension> getExtensionHistory(Long id) {
     if (id <= 0) {
@@ -152,13 +257,8 @@ public class SessionService {
     if (extraHours < 1 || extraHours > 2) {
       throw new ApiException(HttpStatus.BAD_REQUEST, "extraHours must be 1 or 2");
     }
-    Long studentId = sessionRepository.findStudentIdBySessionId(id)
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
-    // Every increase to a student's booked hours takes this lock before checking the weekly total.
-    Student student = studentRepository.findByIdForUpdate(studentId)
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Student not found"));
-    TutoringSession session = sessionRepository.findByIdForUpdate(id)
-        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    TutoringSession session = lockSessionForStudentUpdate(id);
+    Student student = session.getStudent();
 
     LocalDate today = getToday();
     LocalDate sessionDate = session.getSessionDate();
@@ -176,7 +276,7 @@ public class SessionService {
     if (newEnd.isAfter(sessionDate.atTime(CLOSING_TIME))) {
       throw new ApiException(HttpStatus.CONFLICT, "The session must end by 21:00");
     }
-    if (bookedHoursInWeek(studentId, sessionDate) + extraHours > student.getWeeklyHourLimit()) {
+    if (bookedHoursInWeek(student.getId(), sessionDate) + extraHours > student.getWeeklyHourLimit()) {
       throw new ApiException(HttpStatus.CONFLICT, "Student weekly hour limit exceeded");
     }
 
@@ -194,6 +294,16 @@ public class SessionService {
     extensionRepository.save(new SessionExtension(session, oldEnd.toLocalTime(),
         newEnd.toLocalTime(), extraHours, (int) fee, today));
     return new ExtendSessionResponse(session, (int) fee, extensionRepository.findBySessionIdOrderByIdAsc(id));
+  }
+
+  private TutoringSession lockSessionForStudentUpdate(Long id) {
+    Long studentId = sessionRepository.findStudentIdBySessionId(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    // Keep the student-first lock order used by booking, extension and completion.
+    studentRepository.findByIdForUpdate(studentId)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Student not found"));
+    return sessionRepository.findByIdForUpdate(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
   }
 
   /** Hours of the student's sessions (not CANCELLED) in the Monday-Sunday week of the given date. */

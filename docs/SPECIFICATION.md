@@ -26,7 +26,7 @@ Backend chạy trên Java 17, Spring Boot 3 và Gradle ở cổng `8080`. Fronte
 | FR-06 | 4.2 | Xem chi tiết buổi và danh sách các lần thêm giờ theo thứ tự xảy ra, gồm giờ kết thúc cũ, giờ kết thúc mới, số giờ, phí và ngày ghi nhận. |
 | FR-07 | 4.3 | Hoàn thành buổi đã xác nhận đến ngày học. Nhập số điểm sử dụng và số giờ thực học, tính số tiền thanh toán, điểm thưởng và cập nhật số dư học viên. |
 | FR-08 | 4.3 | Quyết toán buổi học bị rút ngắn theo quyết định ở mục 14.1. |
-| FR-09 | 4.3 | Xem báo cáo theo khoảng ngày bao gồm hai đầu mút, với thống kê trạng thái, tỷ lệ hủy và số tiền đã thanh toán. Chi tiết tập hợp dữ liệu và shape phản hồi ở mục 4.5 và 9 là đề xuất cần đối chiếu. |
+| FR-09 | 4.3 | Xem báo cáo theo khoảng ngày bao gồm hai đầu mút, với số buổi hoàn thành, số buổi hủy, tỷ lệ hủy và doanh thu đã thu. |
 
 ## 4. Business Rules
 
@@ -56,16 +56,16 @@ Backend chạy trên Java 17, Spring Boot 3 và Gradle ở cổng `8080`. Fronte
 ### 4.4 Hoàn thành và điểm thưởng
 
 - Chỉ hoàn thành buổi `CONFIRMED` với `sessionDate <= TODAY`. Không hoàn thành lại để tránh trừ hoặc cộng điểm lần hai.
-- Tính `adjustedTotal` theo giờ thực học ở mục 14.1. Nếu học đủ thời lượng đăng ký, `adjustedTotal = price + extensionFee`.
-- 1 điểm đổi được 1.000 VND. Số điểm dùng tối đa là `min(student.points, floor(adjustedTotal × 30 / 100000))`. Phép tính lấy phần nguyên sau khi quy đổi 30% số tiền sang điểm. Dùng đúng trần, kể cả trần bằng 0, được chấp nhận. Kiểm tra số dư trước khi cộng điểm thưởng của buổi này.
-- `paidAmount = adjustedTotal - pointsUsed × 1000`. `pointsEarned = floor(paidAmount / 10000)`.
+- Khi hoàn thành đủ thời lượng đăng ký, tổng quyết toán `totalAmount = price + extensionFee`. Quyết toán theo giờ thực học dùng `adjustedTotal` theo mục 14.1.
+- 1 điểm đổi được 1.000 VND. Với buổi học đủ giờ, trần 30% là `floor(totalAmount × 30 / 100000)`. Số điểm dùng không được vượt trần này hoặc số dư trước khi cộng điểm thưởng của buổi. Dùng đúng trần, kể cả trần bằng 0, được chấp nhận nếu đủ số dư. Với buổi rút ngắn, mục 14.1 dùng `adjustedTotal` thay cho `totalAmount`.
+- Khi học đủ giờ, `paidAmount = totalAmount - pointsUsed × 1000` và `pointsEarned = floor(paidAmount / 10000)`.
 - Đặt `status = COMPLETED`, `completedDate = TODAY` và lưu các giá trị quyết toán. Số dư mới bằng `oldPoints - pointsUsed + pointsEarned`. Lưu kết quả buổi và số dư học viên cùng transaction. Yêu cầu lỗi không làm thay đổi bên nào.
 
 ### 4.5 Báo cáo theo khoảng ngày
 
 - `from` và `to` là hai ngày hợp lệ, `from <= to`. Một ngày được biểu diễn bằng `from = to`.
-- Đề xuất dùng `sessionDate` để chọn các buổi có `from <= sessionDate <= to`, rồi đếm tổng và đếm theo bốn trạng thái. Đề xuất doanh thu là tổng `paidAmount` của các buổi `COMPLETED` trong tập kết quả.
-- Đề xuất tỷ lệ hủy tính theo phần trăm trên tổng buổi trong kỳ, làm tròn đến phần trăm nguyên gần nhất theo quy tắc nửa đơn vị làm tròn lên. Ví dụ `1 / 8 × 100 = 12,5%` trả `13`. Khi tổng bằng 0, trả đủ các chỉ số bằng 0.
+- Lọc theo `from <= sessionDate <= to`. Chỉ đếm `COMPLETED` và `CANCELLED`. Doanh thu là tổng `paidAmount` của các buổi `COMPLETED` trong khoảng này.
+- Tỷ lệ hủy bằng `cancelledCount × 100 / (completedCount + cancelledCount)`, làm tròn `HALF_UP` đến số nguyên. Ví dụ `1 / 8 × 100 = 12,5%` trả `13`. Khi không có buổi hoàn thành hoặc buổi hủy, tất cả chỉ số bằng 0.
 
 ## 5. Session State Transitions
 
@@ -88,7 +88,7 @@ Backend chạy trên Java 17, Spring Boot 3 và Gradle ở cổng `8080`. Fronte
 | `startTime`, `hours` | Bắt buộc khi đặt buổi. `startTime` có dạng `HH:00`. `hours` là số nguyên JSON từ 1 đến 3. Kiểm tra cả giờ kết thúc. |
 | `extraHours` | Bắt buộc, số nguyên JSON là 1 hoặc 2. |
 | `actualHours` | Tùy chọn. Bỏ trường thì dùng `hours`. Nếu gửi, giá trị phải là số nguyên JSON từ 1 đến `hours`. |
-| `pointsUsed` | Trong API đề xuất, trường bắt buộc và dùng `0` cho ca không dùng điểm. Chấp nhận số nguyên JSON không âm. Thiếu, `null`, âm, thập phân, chuỗi kể cả `"0"`, boolean hoặc giá trị tràn kiểu đều trả `400`. Số nguyên hợp lệ vượt số dư hoặc trần 30% trả `409`. |
+| `pointsUsed` | Tùy chọn và mặc định bằng `0` nếu bỏ cả body hoặc bỏ trường này. Chấp nhận số nguyên JSON không âm. Giá trị `null` tường minh, số âm, số thập phân, chuỗi kể cả `"0"` và boolean trả `400`. Số nguyên hợp lệ vượt số dư hoặc trần 30% trả `409`. |
 
 Kiểm tra kiểu trước khi ép kiểu. Các trường nguyên không chấp nhận `1.0`, `1.5` hoặc `"1"`. Các trường bắt buộc thiếu hoặc `null` trả `400`. Trong hợp đồng đề xuất, `actualHours: null` trả `400`, còn UI để trống thì bỏ trường khỏi JSON.
 
@@ -111,7 +111,7 @@ Khi thao tác thất bại, trạng thái buổi, tổng phí, lịch sử và s
 | `tutors`, `students` | Giữ định danh MySQL, tên, môn, đơn giá giờ, hạn mức tuần và số dư điểm theo schema hiện có. |
 | `sessions` | Giữ khóa ngoại gia sư, học viên và các trường ngày, giờ bắt đầu, `hours`, `price`, trạng thái, tổng số lần thêm, tổng phí thêm, điểm dùng, tiền đã trả, điểm thưởng và ngày hoàn thành. Giờ kết thúc suy ra từ giờ bắt đầu cộng `hours`. |
 | Lịch sử thêm giờ | Bảng `session_extensions` lưu `id`, khóa ngoại `session_id`, `old_end_time`, `new_end_time`, `extra_hours`, `fee` và `extended_date` bằng `TODAY`. Lịch sử được sắp theo ID tăng dần. |
-| Quyết toán | Bổ sung `actual_hours` và `adjusted_total`. Giữ tương thích dữ liệu cũ có giá trị thiếu ở cột mới. Lưu tiền VND và điểm bằng số nguyên. Dùng transaction cho cập nhật buổi cùng lịch sử hoặc cùng số dư học viên. |
+| Quyết toán | Task 4.1 dùng `BIGINT` cho `sessions.paid_amount` và `students.points` để lưu kết quả cộng dồn vượt miền `INT`. Task 4.2 bổ sung `actual_hours` và `adjusted_total` cho giờ thực học. Tiền và điểm lưu bằng số nguyên. Cập nhật buổi và số dư điểm trong cùng transaction. |
 
 Thiết kế schema và luồng khởi tạo phải chạy với [init.sql gốc](../tutorhub-sessions/database/init.sql) và bộ dữ liệu khác cùng cấu trúc. Không chỉnh seed để đạt nghiệm thu. Dữ liệu gốc có buổi đã có `extensionCount` và `extensionFee` nhưng thiếu bản ghi từng lần thêm, và buổi hoàn thành chưa có hai cột quyết toán mới. Giữ các tổng đã lưu, dùng `paidAmount` hiện có để đọc số tiền đã thu và chỉ hiển thị lịch sử thực sự có. Mục 14.2 ghi phần cần đối chiếu khi quyết toán rút ngắn một buổi cũ thiếu chi tiết phí.
 
@@ -132,8 +132,9 @@ Các API dùng JSON. Giữ đường dẫn và cấu trúc phản hồi thành c
 | `POST /api/sessions/{id}/confirm` | ID buổi | `200`, `{session}` với trạng thái `CONFIRMED`. |
 | `GET /api/sessions/{id}/extensions` | ID buổi | `200`, `{history}` chứa các lần thêm giờ đã lưu theo ID tăng dần hoặc mảng rỗng khi chưa có bản ghi. ID buổi không tồn tại trả `404`. |
 | `POST /api/sessions/{id}/extensions` | ID buổi, `{extraHours}` | `200`, `{session, fee, history}`, trong đó `fee` là phí phát sinh của lần này và `history` là toàn bộ lịch sử đã lưu của buổi. |
-| `POST /api/sessions/{id}/complete` | ID buổi, `{pointsUsed, actualHours?}` | `200`, `{session}` chứa kết quả quyết toán và số dư điểm học viên đã cập nhật. |
-| `GET /api/reports/sessions?from=YYYY-MM-DD&to=YYYY-MM-DD` | Hai tham số ngày bắt buộc | `200`, `{from, to, totalSessions, pendingSessions, confirmedSessions, completedSessions, cancelledSessions, cancellationRate, totalPaidAmount}`. `cancellationRate` tính theo phần trăm nguyên và `totalPaidAmount` tính theo VND. |
+| `GET /api/sessions/{id}/completion-preview` | ID buổi, query `actualHours` tùy chọn | `200`, `{actualHours, adjustedTotal, studentPoints, maxPoints, pointValue, rewardThreshold}`. Chỉ đọc. `maxPoints` là số điểm có thể dùng theo cả số dư và trần 30%. |
+| `PATCH /api/sessions/{id}/complete` | ID buổi, `{pointsUsed?, actualHours?}`. Bỏ `actualHours` để hoàn thành đủ giờ. | `200`, `{session, studentPoints}` chứa kết quả quyết toán và số dư điểm mới. |
+| `GET /api/sessions/report?from=YYYY-MM-DD&to=YYYY-MM-DD` | Hai tham số ngày bắt buộc | `200`, `{completedCount, cancelledCount, cancellationRate, revenue}`. `cancellationRate` là phần trăm nguyên và `revenue` tính theo VND. |
 
 `session` trả thông tin gia sư, học viên, thời gian, tiền và trạng thái, cùng các trường thêm giờ và quyết toán khi có. Lỗi dùng hợp đồng ở mục 7.
 
@@ -158,9 +159,9 @@ Các API dùng JSON. Giữ đường dẫn và cấu trúc phản hồi thành c
 | Thêm giờ lần hai hoặc lần ba | Lần hai có thể thành công. Lần ba trả `409` và không phát sinh lịch sử hay phí. |
 | Dùng đúng trần hoặc vượt trần 30% | Đúng trần hợp lệ nếu đủ số dư. Vượt trần dù còn dư điểm trả `409`. |
 | Dùng quá số dư | Trả `409`, kể cả khi số điểm vẫn nằm trong trần 30%. |
-| Điểm là số âm, thập phân, chuỗi hoặc thiếu | Trả `400`. Trường hợp không dùng điểm gửi JSON số nguyên `0` theo hợp đồng đề xuất. |
+| Điểm là số âm, thập phân, chuỗi hoặc `null` | Trả `400`. Bỏ trường điểm hoặc gửi JSON số nguyên `0` để hoàn thành không dùng điểm. |
 | Giờ thực học thiếu hoặc ngoài miền | Bỏ `actualHours` thì tính đủ `hours`. Ngoài miền `1..hours` hoặc sai kiểu trả `400`. |
-| Báo cáo rỗng hoặc tỷ lệ hủy đúng nửa đơn vị | Báo cáo rỗng trả `200` và chỉ số 0. Ví dụ tỷ lệ `12,5%` làm tròn thành `13%` theo quy tắc đề xuất. |
+| Báo cáo rỗng hoặc tỷ lệ hủy đúng nửa đơn vị | Báo cáo rỗng trả `200` và chỉ số 0. Ví dụ tỷ lệ `12,5%` làm tròn thành `13%`. |
 | Buổi có ngày bằng `from` hoặc `to` | Cả hai ngày đều được tính. `from = to` lấy đúng ngày đó. |
 
 ## 12. Acceptance Criteria
@@ -173,9 +174,9 @@ Các API dùng JSON. Giữ đường dẫn và cấu trúc phản hồi thành c
 | AC-04 | Thêm giờ chỉ trước `18:00`, bắt đầu đúng `18:00`, và thêm hai giờ từ `17:00`. Kiểm tra buổi dài hơn 3 giờ và giới hạn `21:00`. | Phí tương ứng theo từng giờ là 100%, 150%, và tổng của 100% với 150%. Buổi có thể dài hơn 3 giờ. Đúng `21:00` thành công, sau `21:00` trả `409`. |
 | AC-05 | Thử tổng tuần bằng và vượt hạn mức, kiểm tra qua ranh giới Chủ nhật/thứ Hai, thêm lần hai/lần ba, `extraHours` sai và buổi trước `TODAY`. Đọc lại lịch sử. | Ca đạt hạn mức và lần hai hợp lệ thành công. Các ca sai trả lỗi theo mục 7. Chỉ yêu cầu thành công cập nhật buổi và tạo đúng một bản ghi lịch sử. |
 | AC-06 | Hoàn thành buổi đúng ngày hoặc đã qua với 0 điểm, điểm hợp lệ và đúng trần 30%. Thử lại chính buổi đã hoàn thành. | Kết quả tiền, điểm và trạng thái khớp công thức. Yêu cầu lặp trả `409`, số dư chỉ cập nhật một lần. |
-| AC-07 | Thử dùng quá 30%, quá số dư, điểm âm, thập phân, dạng chuỗi và trường thiếu. Thử hoàn thành buổi tương lai. | Quá trần, quá số dư và buổi tương lai trả `409`. Điểm sai kiểu hoặc thiếu trả `400`. Buổi và học viên giữ nguyên dữ liệu. |
+| AC-07 | Thử dùng quá 30%, quá số dư, điểm âm, thập phân, dạng chuỗi và `null`. Thử hoàn thành buổi tương lai. | Quá trần, quá số dư và buổi tương lai trả `409`. Điểm sai kiểu hoặc `null` trả `400`. Buổi và học viên giữ nguyên dữ liệu. |
 | AC-08 | Dùng buổi #1 của seed gốc, `actualHours = 1`, `pointsUsed = 0`. Kiểm tra thêm ca rút ngắn có giờ thêm đã ghi nhận. | Buổi #1 lưu `actualHours = 1`, `adjustedTotal = 200000`, `paidAmount = 200000`, `pointsEarned = 20`. Với buổi có giờ thêm, tính tiền các giờ đầu theo thứ tự và đúng mức phí. `price`, `extensionFee` và `hours` giữ nguyên. |
-| AC-09 | Báo cáo có bản ghi ở mỗi đầu mút, một khoảng rỗng, một kỳ có tỷ lệ hủy đúng nửa đơn vị và khoảng có `from > to`. | Đếm cả `from` và `to`. Kỳ rỗng nhận các số 0. Tỷ lệ nửa đơn vị làm tròn lên theo đề xuất. Khoảng đảo ngược trả `400`. |
+| AC-09 | Báo cáo có bản ghi ở mỗi đầu mút, một khoảng rỗng, một kỳ có tỷ lệ hủy đúng nửa đơn vị và khoảng có `from > to`. | Đếm cả `from` và `to`. Kỳ rỗng nhận các số 0. Tỷ lệ nửa đơn vị làm tròn lên. Khoảng đảo ngược trả `400`. |
 | AC-10 | Khởi tạo môi trường kiểm thử từ `init.sql` gốc, đối chiếu dữ liệu cũ và chạy luồng trên một bộ dữ liệu khác cùng cấu trúc. | Luồng đọc/ghi dùng MySQL, hoạt động với ID và giá khác seed. Dữ liệu lịch sử hiện có vẫn đọc được. |
 
 Đây là kết quả mong đợi để triển khai và nghiệm thu sau. Ca dùng ID hoặc ngày cụ thể chỉ làm đối chiếu với seed gốc.
@@ -207,5 +208,4 @@ Lưu `actualHours` và `adjustedTotal` vào MySQL. Giữ `price`, `extensionFee`
 ### 14.2 Chi tiết cần đối chiếu với bản đề đầy đủ
 
 - **Sắp xếp.** Thứ tự `DESC, ASC, ASC` được đối chiếu với patch, phiếu nộp bài và ca nghiệm thu. Quy tắc thêm giờ, kể cả làm tròn xuống từng giờ, đã được chốt ở mục 4.3.
-- **Hợp đồng API và báo cáo.** Đường dẫn mới, trường và nhóm chỉ số báo cáo, ngày dùng để đối chiếu khoảng, mẫu số tỷ lệ hủy, cách hiển thị phần trăm và quy ước gửi `pointsUsed = 0` là đề xuất trong tài liệu. Cần đối chiếu bản đề để xác nhận báo cáo có yêu cầu thêm chỉ số, phân nhóm hoặc có thứ tự riêng.
 - **Buổi cũ thiếu chi tiết phí.** Cần chốt cách xác định đơn giá gốc và từng giờ đã cộng phí khi chỉ có giá tổng, nếu buổi cũ bị rút ngắn. Chỉ quyết toán số tiền có thể xác định từ dữ liệu đáng tin cậy. Không tạo lịch sử giả hoặc áp đơn giá hiện tại cho giờ quá khứ khi không có căn cứ.

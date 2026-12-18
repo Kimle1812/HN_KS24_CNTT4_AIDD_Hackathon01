@@ -5,7 +5,7 @@
 ## Phạm vi và thứ tự
 
 - Các tệp dự kiến ghi dưới đây dùng đường dẫn tương đối. Với Java, `BE` là `tutorhub-sessions/backend/src/main/java/com/tutorhub`, `TEST` là `tutorhub-sessions/backend/src/test/java/com/tutorhub`, và `FE` là `tutorhub-sessions/frontend/src`.
-- **Mục 4.1 của đề** gồm Task 2.1–2.3 và phần lọc, xác nhận trên UI của Task 4.4. Làm 2.1 trước 2.2 để bộ lọc dùng cùng thứ tự. Task 2.3 có thể kiểm thử qua API riêng.
+- **Mục 4.1** gồm Task 2.1–2.3 và phần lọc, xác nhận trên UI của Task 4.4. Làm 2.1 trước 2.2 để bộ lọc dùng cùng thứ tự. Task 2.3 có thể kiểm thử qua API riêng.
 - **Mục 4.2** gồm Task 3.1 → 3.2 → 3.3. Task 3.1 kiểm thử quy tắc độc lập bằng Gradle. Task 3.2 mở API ghi khi đã có khả năng lưu lịch sử cùng transaction. Task 3.3 dùng API này qua UI.
 - **Mục 4.3** gồm Task 4.1 → 4.2 và Task 4.3 độc lập với quyết toán rút ngắn khi dùng dữ liệu hoàn thành đã có. Task 4.4 ghép UI với các API đã sẵn sàng. Task 4.2 dùng chi tiết phí lưu ở Task 3.2.
 - **Mục 4.4–4.5** lần lượt gồm Task 5, 6 và 7. Task 5 có thể đánh giá patch độc lập. Task 6 chạy sau khi tích hợp. Task 7 tổng hợp bằng chứng có thật từ các bước trước.

@@ -26,8 +26,28 @@ export async function fetchSessions({ status = "", studentId = "" } = {}, signal
   return parseResponse(await fetch(`/api/sessions${query ? `?${query}` : ""}`, { signal }));
 }
 
+export async function fetchSessionReport(from, to) {
+  const query = new URLSearchParams({ from, to });
+  return parseResponse(await fetch(`/api/sessions/report?${query}`));
+}
+
 export async function confirmSession(id) {
   return parseResponse(await fetch(`/api/sessions/${id}/confirm`, { method: "PATCH" }));
+}
+
+export async function completeSession(id, payload) {
+  return parseResponse(await fetch(`/api/sessions/${id}/complete`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  }));
+}
+
+export async function fetchCompletionPreview(id, actualHours, signal) {
+  const params = new URLSearchParams();
+  if (actualHours !== "") params.set("actualHours", actualHours);
+  const query = params.toString();
+  return parseResponse(await fetch(`/api/sessions/${id}/completion-preview${query ? `?${query}` : ""}`, { signal }));
 }
 
 export async function fetchExtensionHistory(id, signal) {

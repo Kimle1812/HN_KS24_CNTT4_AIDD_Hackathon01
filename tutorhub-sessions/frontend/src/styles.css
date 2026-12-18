@@ -48,6 +48,8 @@ button:disabled { opacity: 0.6; cursor: not-allowed; }
 .extension-dialog::backdrop { background: rgb(15 23 42 / 45%); }
 .extension-dialog h3 { margin-top: 0; }
 .extension-dialog > .action-row { margin-top: 12px; }
+.completion-summary { display: grid; grid-template-columns: 1fr auto; gap: 8px 16px; }
+.completion-summary dd { margin: 0; text-align: right; font-weight: 600; }
 table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
 th { background: #f1f5f9; }

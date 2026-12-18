@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { confirmSession, createSession, fetchHealth, fetchSessions, fetchStudents, fetchTutors } from "./api/sessionsApi";
 import SessionExtensionDialog, { canExtendSession } from "./SessionExtensionDialog";
+import SessionCompletionDialog from "./SessionCompletionDialog";
+import SessionReport from "./SessionReport";
 
 const INITIAL_FORM = {
   tutorId: "1",
@@ -31,7 +33,7 @@ export default function App() {
   const [banner, setBanner] = useState(null);
   const [confirmingIds, setConfirmingIds] = useState([]);
   const pendingConfirmations = useRef(new Set());
-  const [extensionDialog, setExtensionDialog] = useState(null);
+  const [activeDialog, setActiveDialog] = useState(null);
 
   useEffect(() => {
     fetchHealth()
@@ -102,9 +104,16 @@ export default function App() {
   }
 
   function handleExtended({ session, fee }) {
-    setExtensionDialog(null);
+    setActiveDialog(null);
     setBanner({ type: "ok", text: `Đã thêm giờ cho buổi #${session.id}. Phí lần này: ${money(fee)}.` });
     setSessionList(LOADING_SESSION_LIST);
+    setListRevision((revision) => revision + 1);
+  }
+
+  function handleCompleted({ session, studentPoints }) {
+    setStudents((current) => current.map((student) => (
+      student.id === session.student.id ? { ...student, points: studentPoints } : student
+    )));
     setListRevision((revision) => revision + 1);
   }
 
@@ -112,6 +121,7 @@ export default function App() {
     <div>
       <h1>TutorHub</h1>
       <div className="meta">Quản lý buổi học gia sư · Ngày hệ thống: {today || "..."}</div>
+      <nav className="meta" aria-label="Điều hướng"><a href="#session-report">Báo cáo buổi học</a></nav>
 
       {banner && <div className={`banner ${banner.type}`} role={banner.type === "err" ? "alert" : "status"}>{banner.text}</div>}
 
@@ -183,7 +193,12 @@ export default function App() {
                   <td>{session.tutor?.name}</td>
                   <td>{session.student?.name}</td>
                   <td>{session.sessionDate}</td>
-                  <td>{session.startTime} – {session.endTime} ({session.hours} giờ)</td>
+                  <td>
+                    {session.startTime} – {session.endTime} ({session.hours} giờ)
+                    {session.status === "COMPLETED" && session.actualHours != null && session.actualHours < session.hours && (
+                      <small className="extension-summary">Rút ngắn · thực học {session.actualHours}/{session.hours} giờ</small>
+                    )}
+                  </td>
                   <td>
                     {money(session.status === "COMPLETED" ? session.paidAmount : session.price + session.extensionFee)}
                     {session.extensionCount > 0 && (
@@ -205,11 +220,16 @@ export default function App() {
                         </button>
                       )}
                       {canExtendSession(session, today) && (
-                        <button type="button" onClick={() => setExtensionDialog({ session, mode: "extend" })}>
+                        <button type="button" onClick={() => setActiveDialog({ session, mode: "extend" })}>
                           Thêm giờ
                         </button>
                       )}
-                      <button type="button" className="secondary" onClick={() => setExtensionDialog({ session, mode: "history" })}>
+                      {today && session.status === "CONFIRMED" && session.sessionDate <= today && (
+                        <button type="button" onClick={() => setActiveDialog({ session, mode: "complete" })}>
+                          Hoàn thành
+                        </button>
+                      )}
+                      <button type="button" className="secondary" onClick={() => setActiveDialog({ session, mode: "history" })}>
                         Xem lịch sử
                       </button>
                     </div>
@@ -220,11 +240,20 @@ export default function App() {
           </table>
         )}
       </div>
-      {extensionDialog && (
-        <SessionExtensionDialog
-          {...extensionDialog}
+      <SessionReport formatMoney={money} />
+      {activeDialog?.mode === "complete" && (
+        <SessionCompletionDialog
+          session={activeDialog.session}
           formatMoney={money}
-          onClose={() => setExtensionDialog(null)}
+          onClose={() => setActiveDialog(null)}
+          onCompleted={handleCompleted}
+        />
+      )}
+      {activeDialog && activeDialog.mode !== "complete" && (
+        <SessionExtensionDialog
+          {...activeDialog}
+          formatMoney={money}
+          onClose={() => setActiveDialog(null)}
           onExtended={handleExtended}
         />
       )}
