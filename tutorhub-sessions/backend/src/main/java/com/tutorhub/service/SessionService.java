@@ -18,6 +18,7 @@ import java.util.List;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class SessionService {
@@ -34,7 +35,7 @@ public class SessionService {
       TutoringSessionRepository sessionRepository,
       TutorRepository tutorRepository,
       StudentRepository studentRepository,
-      @Value("${tutorhub.today:2026-12-23}") String configuredToday) {
+      @Value("${tutorhub.today}") String configuredToday) {
     this.sessionRepository = sessionRepository;
     this.tutorRepository = tutorRepository;
     this.studentRepository = studentRepository;
@@ -64,7 +65,7 @@ public class SessionService {
     return studentRepository.findAllByOrderByIdAsc();
   }
 
-  public List<TutoringSession> listSessions(String statusFilter) {
+  public List<TutoringSession> listSessions(String statusFilter, String studentIdFilter) {
     SessionStatus status = null;
     if (statusFilter != null && !statusFilter.isEmpty()) {
       try {
@@ -74,12 +75,53 @@ public class SessionService {
       }
     }
 
-    List<TutoringSession> sessions = sessionRepository.findAllByOrderBySessionDateDescStartTimeDescIdDesc();
+    List<TutoringSession> sessions;
+    if (studentIdFilter == null) {
+      sessions = sessionRepository.findAllByOrderBySessionDateDescStartTimeAscIdAsc();
+    } else {
+      Long studentId = parseStudentId(studentIdFilter);
+      if (!studentRepository.existsById(studentId)) {
+        throw new ApiException(HttpStatus.NOT_FOUND, "Student not found");
+      }
+      sessions = sessionRepository.findByStudentIdOrderBySessionDateDescStartTimeAscIdAsc(studentId);
+    }
     if (status != null) {
       final SessionStatus targetStatus = status;
       sessions = sessions.stream().filter(s -> s.getStatus() == targetStatus).toList();
     }
     return sessions;
+  }
+
+  private Long parseStudentId(String rawStudentId) {
+    if (rawStudentId.matches("[0-9]+")) {
+      try {
+        long studentId = Long.parseLong(rawStudentId);
+        if (studentId > 0) {
+          return studentId;
+        }
+      } catch (NumberFormatException ex) {
+        throw new ApiException(HttpStatus.BAD_REQUEST, "studentId must be a positive whole number");
+      }
+    }
+    throw new ApiException(HttpStatus.BAD_REQUEST, "studentId must be a positive whole number");
+  }
+
+  @Transactional
+  public TutoringSession confirmSession(Long id) {
+    if (id <= 0) {
+      throw new ApiException(HttpStatus.BAD_REQUEST, "id must be a positive whole number");
+    }
+
+    int updated = sessionRepository.confirmPendingSession(id, getToday());
+    TutoringSession session = sessionRepository.findById(id)
+        .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Session not found"));
+    if (updated == 0) {
+      if (session.getStatus() != SessionStatus.PENDING) {
+        throw new ApiException(HttpStatus.CONFLICT, "Only pending sessions can be confirmed");
+      }
+      throw new ApiException(HttpStatus.CONFLICT, "The session date has already passed");
+    }
+    return session;
   }
 
   /** Hours of the student's sessions (not CANCELLED) in the Monday-Sunday week of the given date. */

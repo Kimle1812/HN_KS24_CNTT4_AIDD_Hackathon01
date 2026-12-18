@@ -19,13 +19,20 @@ public class SessionController {
   }
 
   @GetMapping
-  public Map<String, List<TutoringSession>> listSessions(@RequestParam(required = false) String status) {
-    return Map.of("sessions", sessionService.listSessions(status));
+  public Map<String, List<TutoringSession>> listSessions(
+      @RequestParam(required = false) String status,
+      @RequestParam(required = false) String studentId) {
+    return Map.of("sessions", sessionService.listSessions(status, studentId));
   }
 
   @PostMapping
   public ResponseEntity<Map<String, TutoringSession>> createSession(@RequestBody CreateSessionRequest request) {
     TutoringSession created = sessionService.createSession(request);
     return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("session", created));
+  }
+
+  @PatchMapping("/{id}/confirm")
+  public Map<String, TutoringSession> confirmSession(@PathVariable Long id) {
+    return Map.of("session", sessionService.confirmSession(id));
   }
 }

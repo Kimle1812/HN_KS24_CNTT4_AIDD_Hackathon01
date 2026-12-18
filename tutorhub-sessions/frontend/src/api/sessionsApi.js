@@ -18,11 +18,16 @@ export async function fetchStudents() {
   return parseResponse(await fetch("/api/students"));
 }
 
-export async function fetchSessions({ status = "" } = {}) {
+export async function fetchSessions({ status = "", studentId = "" } = {}, signal) {
   const params = new URLSearchParams();
   if (status) params.set("status", status);
+  if (studentId) params.set("studentId", studentId);
   const query = params.toString();
-  return parseResponse(await fetch(`/api/sessions${query ? `?${query}` : ""}`));
+  return parseResponse(await fetch(`/api/sessions${query ? `?${query}` : ""}`, { signal }));
+}
+
+export async function confirmSession(id) {
+  return parseResponse(await fetch(`/api/sessions/${id}/confirm`, { method: "PATCH" }));
 }
 
 export async function createSession(payload) {

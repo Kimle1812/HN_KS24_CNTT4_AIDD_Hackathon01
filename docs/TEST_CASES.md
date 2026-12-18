@@ -120,3 +120,16 @@ Các ca bám theo [đặc tả](SPECIFICATION.md) và [kế hoạch](IMPLEMENTAT
 | REG-08 | AGENTS #11 | Chạy từ backend/ với .env bài thi. | Đối chiếu nguồn TUTORHUB_TODAY của tiến trình và gọi GET /api/health. | 200 | Nguồn là cấu hình .env và today = 2026-12-23. | NOT RUN | NOT RUN | NOT RUN |
 | SUBMIT-01 | Đề 4.5 / AGENTS #18–#20 | Có bằng chứng từ các ca đã chạy. | Mở liên kết trong phiếu, đối chiếu output API, build, git log, diff và status. | N/A | Liên kết đúng, số liệu khớp và phạm vi Git chính xác. | NOT RUN | NOT RUN | NOT RUN |
 | SUBMIT-02 | Đề 4.5 / AGENTS #17–#20 | Có bản rà phiếu và danh sách thay đổi. | Rà dấu giữ chỗ, kết quả chưa chạy, bí mật, generated và commit chưa duyệt. | N/A | Phát hiện các mục thiếu hoặc bị cấm để xử lý trước bàn giao. | NOT RUN | NOT RUN | NOT RUN |
+
+## Kết quả hồi quy ngày 2026-12-18
+
+Đã chạy lại trên backend thật, Vite và Chrome headless với MySQL kiểm thử riêng. Khởi đầu có 22 buổi từ seed gốc và `TODAY = 2026-12-23`. Lượt này có **40 kiểm tra API/SQL đạt, 4 không đạt và 4 kịch bản trình duyệt đạt**. Bảng trên tiếp tục mô tả ma trận nghiệm thu, còn bảng dưới ghi đúng phạm vi chạy của lượt này.
+
+| Phạm vi đã chạy | Kết quả thực tế |
+|---|---|
+| Danh sách, sắp xếp và lọc | Thu đủ 22 buổi theo đúng thứ tự. Ngày 2026-12-23 có ID 1, 3, 2. Lọc cả bốn trạng thái giữ thứ tự. Học viên 1 kết hợp `CONFIRMED` trả 5, 1. Học viên có thật chưa có buổi trả `200` và `{"sessions":[]}`. ID sai và ID không tồn tại lần lượt trả `400` và `404`. |
+| Xác nhận và MySQL | `PATCH /api/sessions/2/confirm` trả `200`. Các ca đã qua ngày, sai trạng thái và gọi lại trả `409`. ID không tồn tại trả `404`. Hai yêu cầu đồng thời cho buổi #3 trả `200` và `409`. So sánh SQL trên 22 dòng sau nhóm ca API xác nhận chỉ cột trạng thái của hai bản ghi đích thay đổi. |
+| Đặt buổi | Kết thúc đúng 21:00 với tổng giờ tuần bằng hạn mức trả `201`. Trùng gia sư, trùng học viên và vượt hạn mức tuần trả `409`. Đặt vào thứ Hai tuần kế tiếp trả `201`. Ngày quá khứ, ngày lịch sai, giờ không tròn, kết thúc muộn, quá 3 giờ và thiếu số giờ đều trả `400`. |
+| Kiểm tra sai kiểu JSON khi đặt buổi | Mong đợi `400` cho từng ca. Thực tế `hours: 1.5`, `hours: "1"`, `tutorId: 1.5` và `studentId: "7"` đều trả `201`. SQL xác nhận các buổi thử nghiệm #26–#29 được lưu ở trạng thái `PENDING` với `hours = 1`. |
+| Chrome | Bảng khớp API, dropdown khớp danh sách học viên, có trạng thái tải và rỗng khi lọc. Nút xác nhận chỉ hiện cho buổi hợp lệ. Nhấp liên tiếp chỉ phát một `PATCH` và tải lại vẫn thấy đã xác nhận. Trang còn dữ liệu cũ hiển thị lỗi `409` thật từ API. |
+| Build và tính năng chưa triển khai | `npm run build` thành công. Gradle báo `test NO-SOURCE`. Kiểm tra đường dẫn chi tiết, thêm giờ, hoàn thành và báo cáo đều nhận `404`. Các ca nghiệp vụ tương ứng vẫn `NOT RUN`. |
