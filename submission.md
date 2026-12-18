@@ -346,18 +346,103 @@ id	status	hours	actual_hours	adjusted_total	points_used	paid_amount	points_earne
 
 ## 5. Phản biện mã agent – mục 4.4 (`sample-agent.diff`)
 
+Các kết quả sai dưới đây được suy ra bằng phân tích tĩnh và đối chiếu `init.sql`. Bản vá chưa được áp dụng hoặc chạy.
+
 | STT | Đoạn mã lỗi | Hậu quả khi chạy thật (ví dụ bằng dữ liệu mẫu) | Cách sửa đúng |
 |---|---|---|---|
-| 1 | | | |
-| 2 | | | |
-| 3 | | | |
+| 1 | **Xác nhận buổi sai trạng thái.**<br>`backend/src/main/java/com/tutorhub/service/SessionService.java`, phương thức `confirmSession` ([diff dòng 288–295](sample-agent.diff#L288)). Sau khi kiểm tra `session.getSessionDate().isBefore(getToday())`, mã gọi thẳng `session.setStatus(SessionStatus.CONFIRMED)` và `sessionRepository.save(session)`. | **Quy tắc mục 4.1** · Chỉ buổi `PENDING` có ngày học từ `TODAY` mới được xác nhận.<br>**Nguyên nhân** · Điều kiện ngày hợp lệ được dùng làm điều kiện duy nhất, bỏ qua trạng thái hiện tại.<br>**Ví dụ seed** · Buổi #9 ở trạng thái `CANCELLED`, ngày học `2026-12-25` sau `TODAY = 2026-12-23`.<br>**Sai theo phân tích tĩnh** · `POST /api/sessions/9/confirm` có thể trả `200` và lưu `CONFIRMED`, làm buổi đã hủy xuất hiện lại như buổi đã xác nhận.<br>**Đúng theo đề** · Trả `409` và giữ `CANCELLED` trong MySQL. | Kiểm tra `status == PENDING` trước khi cập nhật và giữ điều kiện ngày hiện có. Mọi trạng thái khác trả `409`.<br>**Kiểm chứng** · Trên MySQL kiểm thử, gửi yêu cầu xác nhận cho #9 rồi đọc lại `sessions.status`. Đối chiếu thêm ca hợp lệ #2 `PENDING` đúng `TODAY` phải trả `200`. |
+| 2 | **Mất phụ phí sau 18:00 do chia số nguyên trước.**<br>`backend/src/main/java/com/tutorhub/service/SessionService.java`, phương thức `calculateExtraHoursFee` ([diff dòng 220–226](sample-agent.diff#L220)). Biểu thức gây lỗi là `hourlyRate * (ratePercentFor(hourStart) / 100)`. | **Quy tắc mục 4.2** · Tính theo giờ bắt đầu của từng giờ thêm. Trước `18:00` áp dụng 100%, từ đúng `18:00` áp dụng 150%.<br>**Nguyên nhân** · `ratePercentFor` trả `int`, nên `150 / 100` bị cắt thành `1` trước khi nhân đơn giá.<br>**Ví dụ seed** · Buổi #8 kết thúc `17:00`, đơn giá 180.000 VND/giờ. Thêm 2 giờ từ `17:00` đến `19:00` đưa tổng tuần lên 6/10 giờ.<br>**Sai theo phân tích tĩnh** · Phí là `180000 + 180000 = 360000` VND. Do phí sai được dùng cả khi cập nhật `extensionFee` và khi ghi lịch sử, hai chỗ đều thiếu 90.000 VND.<br>**Đúng theo đề** · Phí là `180000 + 270000 = 450000` VND. | Nhân trước rồi chia ở từng vòng lặp, dùng trung gian `long`, ví dụ `((long) hourlyRate * ratePercentFor(hourStart)) / 100`. Với tiền không âm, phép chia này làm tròn xuống từng giờ.<br>**Kiểm chứng** · Tính phí cho một giờ bắt đầu đúng `18:00` rồi gọi API thêm 2 giờ cho #8. Đối chiếu phí trả về, `sessions.extension_fee` và `session_extensions.fee` với 450.000 VND ở ca #8. |
+| 3 | **Từ chối buổi kết thúc đúng 21:00.**<br>`backend/src/main/java/com/tutorhub/service/SessionService.java`, phương thức `extendSession` ([diff dòng 313–317](sample-agent.diff#L313)). Điều kiện gây lỗi là `if (!newEndTime.isBefore(CLOSING_TIME))`. | **Quy tắc mục 4.2** · Cho phép kết thúc đúng `21:00`, chỉ từ chối khi kết thúc muộn hơn.<br>**Nguyên nhân** · Phủ định `isBefore` tương đương với so sánh lớn hơn hoặc bằng, nên mốc đúng `21:00` cũng bị từ chối.<br>**Ví dụ seed** · Buổi #2 `PENDING` ngày `2026-12-23`, hiện kết thúc `20:00`. Thêm 1 giờ tới `21:00` đưa tổng tuần của học viên #2 từ 7 lên đúng hạn mức 8 giờ.<br>**Sai theo phân tích tĩnh** · Yêu cầu trả `409` với lỗi giờ đóng cửa. Buổi vẫn 2 giờ, không có lần thêm mới.<br>**Đúng theo đề** · Trả `200`, buổi thành 3 giờ, kết thúc `21:00`, lưu đúng một bản ghi và tính phí 270.000 VND theo biểu phí đúng. | Chỉ từ chối nếu giờ kết thúc mới `isAfter` mốc `21:00` của ngày học. Tính trên ngày và giờ đầy đủ để phép cộng qua nửa đêm vẫn bị từ chối.<br>**Kiểm chứng** · Trên seed sạch, thêm 1 giờ vào #2, kiểm tra `200`, giờ kết thúc và lịch sử. Trên một lượt riêng với seed sạch, thêm 2 giờ từ `20:00` tới `22:00` và kiểm tra `409` do vượt giờ đóng cửa. |
 
 ---
 
 ## 6. Git, phạm vi sửa và build (mục 4.5)
 
-Dán kết quả `git log --oneline`, `git diff --stat <commit đầu> HEAD`, `git status` và `npm run build` (trong `frontend/`). Ghi 1–2 câu nhận xét: có tệp nào bị sửa ngoài phạm vi không.
+Mốc gốc là `a875602` và HEAD lúc kiểm tra là `83fcf42`. Thống kê đến HEAD chỉ tính các thay đổi đã commit. Kết quả `git status` bên dưới được chụp ngay trước khi điền mục này.
+
+**`git log --oneline`**
 
 ```text
-(Dán kết quả tại đây)
+83fcf42 feat: complete sessions reward points shortened sessions and reports
+6acdf20 feat: implement session extension pricing and persistent history
+8195a14 feat: fix session sorting add student filter and confirmation
+dc96853 docs: define project rules specification and implementation plan
+a875602 first commit
 ```
+
+**`git diff --stat a875602 HEAD`**
+
+```text
+ .agent/rules/project-rules.md                      |  10 +
+ AGENTS.md                                          |  43 +++
+ docs/IMPLEMENTATION_PLAN.md                        | 198 ++++++++++++
+ docs/SPECIFICATION.md                              | 211 +++++++++++++
+ docs/TEST_CASES.md                                 | 135 ++++++++
+ submission.md                                      | 317 +++++++++++++++++--
+ tutorhub-sessions/backend/package-lock.json        |   6 +
+ .../main/java/com/tutorhub/config/CorsConfig.java  |   2 +-
+ .../tutorhub/config/ExtensionHistorySchema.java    |  42 +++
+ .../com/tutorhub/controller/SessionController.java |  64 +++-
+ .../com/tutorhub/dto/CompleteSessionResponse.java  |   5 +
+ .../com/tutorhub/dto/ExtendSessionRequest.java     |   5 +
+ .../com/tutorhub/dto/ExtendSessionResponse.java    |   7 +
+ .../com/tutorhub/dto/SessionCompletionPreview.java |   4 +
+ .../com/tutorhub/dto/SessionReportResponse.java    |   5 +
+ .../tutorhub/exception/GlobalExceptionHandler.java |   6 +
+ .../java/com/tutorhub/model/SessionExtension.java  |  59 ++++
+ .../src/main/java/com/tutorhub/model/Student.java  |   8 +-
+ .../java/com/tutorhub/model/TutoringSession.java   |  20 +-
+ .../repository/SessionExtensionRepository.java     |   9 +
+ .../com/tutorhub/repository/StudentRepository.java |   9 +
+ .../repository/TutoringSessionRepository.java      |  40 ++-
+ .../tutorhub/service/SessionExtensionPricing.java  |  18 ++
+ .../java/com/tutorhub/service/SessionService.java  | 240 ++++++++++++++-
+ .../tutorhub/service/ShortenedSessionPricing.java  |  75 +++++
+ .../src/main/resources/application.properties      |   8 +-
+ .../tutorhub/SessionCompletionIntegrationTest.java | 323 ++++++++++++++++++++
+ .../tutorhub/SessionExtensionIntegrationTest.java  | 339 +++++++++++++++++++++
+ .../com/tutorhub/SessionReportIntegrationTest.java | 145 +++++++++
+ .../service/SessionExtensionPricingTest.java       |  22 ++
+ tutorhub-sessions/frontend/src/App.jsx             | 210 ++++++++++---
+ .../frontend/src/SessionCompletionDialog.jsx       | 149 +++++++++
+ .../frontend/src/SessionExtensionDialog.jsx        | 134 ++++++++
+ tutorhub-sessions/frontend/src/SessionReport.jsx   |  63 ++++
+ tutorhub-sessions/frontend/src/api/sessionsApi.js  |  41 ++-
+ tutorhub-sessions/frontend/src/styles.css          |  11 +
+ 36 files changed, 2895 insertions(+), 88 deletions(-)
+```
+
+**`git status`**
+
+```text
+On branch main
+Your branch is up to date with 'origin/main'.
+
+Changes not staged for commit:
+  (use "git add <file>..." to update what will be committed)
+  (use "git restore <file>..." to discard changes in working directory)
+	modified:   submission.md
+
+no changes added to commit (use "git add" and/or "git commit -a")
+```
+
+**Build frontend**
+
+Chạy `npm.cmd run build` trong `tutorhub-sessions/frontend` trên PowerShell. Lệnh kết thúc với mã `0`.
+
+```text
+> tutorhub-frontend@1.0.0 build
+> vite build
+
+vite v5.4.21 building for production...
+transforming...
+✓ 35 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                   0.42 kB │ gzip:  0.29 kB
+dist/assets/index-DwsdwdJE.css    1.56 kB │ gzip:  0.67 kB
+dist/assets/index-Bv2oqQqN.js   159.41 kB │ gzip: 50.67 kB
+✓ built in 2.39s
+```
+
+**Nhận xét phạm vi** · Các thay đổi đã commit chủ yếu thuộc mã nguồn, kiểm thử và tài liệu nộp bài. `tutorhub-sessions/backend/package-lock.json` là lockfile npm nằm ngoài phần triển khai backend dùng Gradle. `init.sql` và `sample-agent.diff` giữ nguyên.
